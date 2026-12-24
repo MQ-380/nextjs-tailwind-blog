@@ -3,6 +3,7 @@ import { CoreContent } from 'pliny/utils/contentlayer.js';
 import Link from '@/components/Link';
 import CustomLink from '@/components/Link';
 import PostList from '@/components/PostList';
+import FeaturedStrip from '@/components/gallery/FeaturedStrip';
 
 import { Post } from '@/.contentlayer/generated';
 
@@ -51,6 +52,7 @@ export function Main({ posts }: MainProps) {
             </div>
           </div>
         </div>
+        <FeaturedStrip />
         <ul className="divide-y divide-gray-200 dark:divide-gray-700">
           <PostList posts={posts.slice(0, MAX_DISPLAY)} />
         </ul>

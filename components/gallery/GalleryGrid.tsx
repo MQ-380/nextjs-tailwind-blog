@@ -16,6 +16,8 @@ interface Props {
    * 航司详情页整页都是同一家，再列「航司」筛选没有意义。
    */
   excludeFacets?: string[];
+  /** 没有筛选时放在网格上方的精选大图（照片 id），找不到就不展示 */
+  heroId?: string;
 }
 
 const ALL = 'all';
@@ -23,6 +25,8 @@ const ALL = 'all';
 const BATCH_SIZE = 24;
 /** 距离底部多远开始预加载下一批 */
 const PRELOAD_MARGIN = '600px';
+/** 网格里前几张跳过懒加载，约等于首屏能看到的数量 */
+const PRIORITY_COUNT = 3;
 /**
  * 筛选分组的展示顺序。没列进来的排在后面，按出现顺序。
  *
@@ -38,7 +42,7 @@ const GROUP_ORDER = ['彩绘', '航司', '机型', '机场'];
  */
 const DROPDOWN_THRESHOLD = 10;
 
-export default function GalleryGrid({ photos, excludeFacets = [] }: Props) {
+export default function GalleryGrid({ photos, excludeFacets = [], heroId }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -173,11 +177,26 @@ export default function GalleryGrid({ photos, excludeFacets = [] }: Props) {
     [syncUrl, activeTag, activeLabels]
   );
 
-  const visiblePhotos = useMemo(
-    () => filteredPhotos.slice(0, visibleCount),
-    [filteredPhotos, visibleCount]
+  // 精选大图只在没有筛选时出现：筛选后的人在找特定的照片，大图反而挡路
+  const hero = useMemo(
+    () =>
+      activeTag === ALL && activeLabels.length === 0
+        ? photos.find((photo) => photo.id === heroId)
+        : undefined,
+    [photos, heroId, activeTag, activeLabels]
   );
-  const hasMore = visibleCount < filteredPhotos.length;
+  // 大图排到第 0 位，下方网格从第 1 张开始，既不重复，看大图时左右翻页的顺序也对得上
+  const orderedPhotos = useMemo(
+    () => (hero ? [hero, ...filteredPhotos.filter((photo) => photo !== hero)] : filteredPhotos),
+    [hero, filteredPhotos]
+  );
+  const gridStart = hero ? 1 : 0;
+
+  const visiblePhotos = useMemo(
+    () => orderedPhotos.slice(gridStart, gridStart + visibleCount),
+    [orderedPhotos, gridStart, visibleCount]
+  );
+  const hasMore = gridStart + visibleCount < orderedPhotos.length;
 
   // 哨兵元素进入视口时追加下一批。visibleCount 进依赖是有意的：
   // IntersectionObserver 只在相交状态“变化”时回调，追加后哨兵若仍在视口内不会再触发，
@@ -322,6 +341,7 @@ export default function GalleryGrid({ photos, excludeFacets = [] }: Props) {
               没有符合条件的照片，试试取消几个标签。
             </p>
           )}
+          {hero && <HeroPhoto photo={hero} onOpen={() => setLightboxIndex(0)} />}
           {mounted ? (
             // 挂载后：按最短列分配，追加新一批时不会打乱已渲染的照片
             <div className="flex gap-4">
@@ -331,8 +351,8 @@ export default function GalleryGrid({ photos, excludeFacets = [] }: Props) {
                     <PhotoCard
                       key={photo.id}
                       photo={photo}
-                      priority={index < 4}
-                      onOpen={() => setLightboxIndex(index)}
+                      priority={index < PRIORITY_COUNT}
+                      onOpen={() => setLightboxIndex(gridStart + index)}
                     />
                   ))}
                 </div>
@@ -340,13 +360,13 @@ export default function GalleryGrid({ photos, excludeFacets = [] }: Props) {
             </div>
           ) : (
             // 首屏（SSR / 未挂载）：用 CSS columns，各断点下都正确且无需 JS
-            <div className="columns-2 gap-4 lg:columns-3 xl:columns-4">
+            <div className="columns-1 gap-4 sm:columns-2 xl:columns-3">
               {visiblePhotos.map((photo, index) => (
                 <div key={photo.id} className="mb-4 break-inside-avoid">
                   <PhotoCard
                     photo={photo}
-                    priority={index < 4}
-                    onOpen={() => setLightboxIndex(index)}
+                    priority={index < PRIORITY_COUNT}
+                    onOpen={() => setLightboxIndex(gridStart + index)}
                   />
                 </div>
               ))}
@@ -363,13 +383,43 @@ export default function GalleryGrid({ photos, excludeFacets = [] }: Props) {
 
       {lightboxIndex !== null && (
         <GalleryLightbox
-          photos={filteredPhotos}
+          photos={orderedPhotos}
           index={lightboxIndex}
           onClose={() => setLightboxIndex(null)}
           onNavigate={setLightboxIndex}
         />
       )}
     </div>
+  );
+}
+
+/** 说明放在图下方而不是叠在图上：飞机多在画面下半部，叠字会压住机身 */
+function HeroPhoto({ photo, onOpen }: { photo: GalleryPhoto; onOpen: () => void }) {
+  const { 航司: airline, 机型: aircraft, 机场: airport, 注册号: registration } = photo.fields;
+  const title = [airline, aircraft].filter(Boolean).join(' · ') || describePhoto(photo);
+  const detail = [airport, registration].filter(Boolean).join(' · ');
+
+  return (
+    <figure className="mb-6">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="group relative block aspect-[3/2] w-full cursor-zoom-in overflow-hidden rounded-lg bg-gray-100 sm:aspect-[2/1] dark:bg-gray-800"
+      >
+        <Image
+          src={photo.src}
+          alt={describePhoto(photo)}
+          fill
+          priority
+          className="object-cover object-[50%_75%] transition duration-300 group-hover:scale-105"
+          sizes="(min-width: 1280px) 1080px, (min-width: 640px) 560px, 100vw"
+        />
+      </button>
+      <figcaption className="mt-2 flex flex-wrap items-baseline justify-between gap-x-4">
+        <span className="font-semibold text-gray-900 dark:text-gray-100">{title}</span>
+        <span className="text-sm text-gray-500 dark:text-gray-400">{detail}</span>
+      </figcaption>
+    </figure>
   );
 }
 
@@ -395,7 +445,7 @@ function PhotoCard({
         height={photo.height}
         priority={priority}
         className="h-auto w-full object-cover transition duration-300 group-hover:scale-105"
-        sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 30vw, (min-width: 640px) 45vw, 50vw"
+        sizes="(min-width: 1280px) 350px, (min-width: 640px) 270px, 100vw"
       />
       <div className="pointer-events-none absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/70 via-black/0 to-black/0 p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
         <span className="text-left text-sm font-medium text-white">{describePhoto(photo)}</span>
@@ -519,21 +569,21 @@ function distribute(photos: GalleryPhoto[], columnCount: number) {
   return columns;
 }
 
-/** 与 CSS 断点保持一致：<1024 两列，1024–1279 三列，≥1280 四列 */
+/** 与 CSS 断点保持一致：<640 一列，640–1279 两列，≥1280 三列 */
 function useColumnCount() {
-  const [columnCount, setColumnCount] = useState(4);
+  const [columnCount, setColumnCount] = useState(3);
 
   useEffect(() => {
     const xl = window.matchMedia('(min-width: 1280px)');
-    const lg = window.matchMedia('(min-width: 1024px)');
-    const update = () => setColumnCount(xl.matches ? 4 : lg.matches ? 3 : 2);
+    const sm = window.matchMedia('(min-width: 640px)');
+    const update = () => setColumnCount(xl.matches ? 3 : sm.matches ? 2 : 1);
 
     update();
     xl.addEventListener('change', update);
-    lg.addEventListener('change', update);
+    sm.addEventListener('change', update);
     return () => {
       xl.removeEventListener('change', update);
-      lg.removeEventListener('change', update);
+      sm.removeEventListener('change', update);
     };
   }, []);
 
